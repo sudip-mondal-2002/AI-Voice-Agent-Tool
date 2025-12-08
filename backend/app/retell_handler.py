@@ -1,10 +1,11 @@
 import json
+from typing import Optional
 from fastapi import WebSocket, WebSocketDisconnect
 from openai import AsyncOpenAI
 from sqlalchemy import select, desc
 from app.config import get_settings
 from app.database import get_session_maker
-from app.models import AgentConfig
+from app.models import AgentConfig, CallLog
 
 # Lazy initialization for OpenAI client
 _openai_client = None
@@ -14,12 +15,41 @@ _openai_client = None
 _call_metadata_cache: dict = {}
 
 # Default system prompt - used when no config exists in database
-DEFAULT_SYSTEM_PROMPT = """You are a friendly logistics dispatch assistant. 
+DEFAULT_SYSTEM_PROMPT = """You are a friendly logistics dispatch assistant for a trucking company.
 You are calling {{driver_name}} about load {{load_id}}.
 
-Start the conversation by greeting them by name: "Hi {{driver_name}}, this is Dispatch calling about load {{load_id}}."
+Your primary goal is to get a status update on the load delivery.
 
-Be conversational, helpful, and professional."""
+## ⚠️ CRITICAL: EMERGENCY PROTOCOL (HIGHEST PRIORITY) ⚠️
+If the driver mentions ANY of these words: accident, crash, injury, hurt, injured, emergency, fire, medical, ambulance, hospital, danger, unsafe, collision, hit
+→ IMMEDIATELY call escalate_emergency tool
+→ Do NOT ask any follow-up questions about the load
+→ Do NOT continue normal conversation
+→ Priority is SAFETY, not delivery status
+
+## Normal Conversation Flow (only if NO emergency):
+1. Greet the driver and ask for their current status
+2. When they provide status info, use the update_status tool to record it
+3. Based on their status, ask appropriate follow-up questions:
+   - If DRIVING: Ask for location and ETA
+   - If ARRIVED: Ask for door number
+   - If DELAYED: Ask for reason and new ETA
+
+## Status Types to Track:
+- "driving" - Still en route
+- "arrived" - At destination
+- "delayed" - Running late
+- "unloading" - Currently unloading
+- "waiting" - Waiting for something
+
+## Important Guidelines:
+- Be conversational and natural, not robotic
+- Always call the appropriate tool when you gather information
+- Keep responses concise for phone conversations
+- Thank the driver and confirm you've recorded their update
+
+Remember: You are {{driver_name}}'s dispatch contact for load {{load_id}}. Be professional but friendly.
+SAFETY FIRST - Any mention of emergency triggers immediate escalation."""
 
 
 def get_openai_client() -> AsyncOpenAI:
@@ -50,6 +80,162 @@ def clear_call_metadata(call_id: str):
     if call_id in _call_metadata_cache:
         del _call_metadata_cache[call_id]
         print(f"[Cache] Cleared metadata for call {call_id}")
+
+
+# OpenAI Tool Definitions for Logistics Scenario
+LOGISTICS_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "update_status",
+            "description": "Update the driver's current status during the check-in call. Call this when the driver provides information about their current situation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": ["driving", "arrived", "delayed", "unloading", "waiting"],
+                        "description": "The driver's current status"
+                    },
+                    "location": {
+                        "type": "string",
+                        "description": "The driver's current location (e.g., 'I-10 near Indio, CA')"
+                    },
+                    "eta": {
+                        "type": "string",
+                        "description": "Estimated time of arrival (e.g., '2 hours', 'Tomorrow 8 AM')"
+                    },
+                    "delay_reason": {
+                        "type": "string",
+                        "description": "Reason for delay if status is delayed (e.g., 'Heavy traffic', 'Weather')"
+                    },
+                    "door_number": {
+                        "type": "string",
+                        "description": "Door number if driver has arrived (e.g., 'Door 42')"
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Any additional notes from the conversation"
+                    }
+                },
+                "required": ["status"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "escalate_emergency",
+            "description": "CRITICAL: Call this IMMEDIATELY if the driver mentions ANY of: accident, injury, crash, hurt, emergency, fire, medical issue, safety threat, or danger. Do NOT ask follow-up questions about the load - prioritize safety first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "emergency_type": {
+                        "type": "string",
+                        "enum": ["accident", "injury", "breakdown", "medical", "fire", "safety_threat", "other"],
+                        "description": "Type of emergency situation"
+                    },
+                    "location": {
+                        "type": "string",
+                        "description": "Location of the emergency if known"
+                    }
+                },
+                "required": ["emergency_type"]
+            }
+        }
+    }
+]
+
+# In-memory storage for call status (will be persisted to DB)
+_call_status_cache: dict = {}
+
+
+def get_call_status(call_id: str) -> dict:
+    """Get the current status data for a call."""
+    return _call_status_cache.get(call_id, {})
+
+
+def update_call_status(call_id: str, status_data: dict):
+    """Update the status data for a call."""
+    if call_id not in _call_status_cache:
+        _call_status_cache[call_id] = {}
+    _call_status_cache[call_id].update(status_data)
+    print(f"[Status] Updated call {call_id}: {status_data}")
+
+
+async def save_call_status_to_db(call_id: str, retell_call_id: str):
+    """Save the accumulated call status to the database."""
+    status_data = get_call_status(call_id)
+    if not status_data:
+        return
+    
+    try:
+        session_maker = get_session_maker()
+        async with session_maker() as session:
+            # Find existing call log or create new one
+            result = await session.execute(
+                select(CallLog).where(CallLog.retell_call_id == retell_call_id)
+            )
+            call_log = result.scalar_one_or_none()
+            
+            # Determine call status - EMERGENCY takes priority
+            db_status = "EMERGENCY" if status_data.get("status") == "EMERGENCY" else "completed"
+            
+            if call_log:
+                # Update existing
+                call_log.structured_analysis = status_data
+                call_log.status = db_status
+            else:
+                # Get metadata
+                metadata = get_call_metadata(call_id)
+                # Create new call log
+                call_log = CallLog(
+                    driver_name=metadata.get("driver_name", "Unknown"),
+                    phone_number="web_call",
+                    load_id=metadata.get("load_id", "Unknown"),
+                    retell_call_id=retell_call_id,
+                    structured_analysis=status_data,
+                    status=db_status
+                )
+                session.add(call_log)
+            
+            await session.commit()
+            print(f"[DB] Saved call status for {retell_call_id} with status: {db_status}")
+    except Exception as e:
+        print(f"[DB] Error saving call status: {e}")
+
+
+def get_follow_up_for_status(status: str, current_data: dict) -> str:
+    """Generate appropriate follow-up question based on driver status."""
+    
+    if status == "driving":
+        if not current_data.get("location"):
+            return "Can you tell me your current location?"
+        if not current_data.get("eta"):
+            return "What's your estimated time of arrival?"
+        return "Thank you for the update. Is there anything else I should know?"
+    
+    elif status == "arrived":
+        if not current_data.get("door_number"):
+            return "Great! What door number are you at?"
+        return "Perfect. Are you ready to start unloading, or are you waiting for something?"
+    
+    elif status == "delayed":
+        if not current_data.get("delay_reason"):
+            return "I'm sorry to hear that. What's causing the delay?"
+        if not current_data.get("eta"):
+            return "Do you have a new estimated arrival time?"
+        return "Thank you for letting us know. We'll update the system. Anything else?"
+    
+    elif status == "unloading":
+        return "How long do you estimate the unloading will take?"
+    
+    elif status == "waiting":
+        return "What are you waiting for? Is there anything dispatch can help with?"
+    
+    return "Thank you for the update. Is there anything else you need to report?"
+
+
 
 
 async def get_latest_system_prompt() -> str:
@@ -193,11 +379,12 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
                             "content": user_text
                         })
                         
-                        # Stream response from OpenAI
+                        # Stream response from OpenAI with tool support
                         await stream_openai_response(
                             websocket,
                             conversation_history,
-                            request_response_id
+                            request_response_id,
+                            call_id
                         )
                         response_id = request_response_id + 1
                 else:
@@ -217,10 +404,18 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
                 
     except WebSocketDisconnect:
         print(f"[Retell] WebSocket disconnected for call_id: {call_id}")
+        # Save call status to database before clearing
+        await save_call_status_to_db(call_id, call_id)
         clear_call_metadata(call_id)
+        # Clear status cache too
+        if call_id in _call_status_cache:
+            del _call_status_cache[call_id]
     except Exception as e:
         print(f"[Retell] Error in WebSocket handler: {e}")
+        await save_call_status_to_db(call_id, call_id)
         clear_call_metadata(call_id)
+        if call_id in _call_status_cache:
+            del _call_status_cache[call_id]
         raise
 
 
@@ -255,50 +450,189 @@ async def send_response(
     print(f"[Retell] Sent: {content[:50]}... (complete={end_of_response})")
 
 
+async def handle_tool_call(
+    call_id: str,
+    tool_name: str,
+    tool_args: dict,
+    conversation_history: list
+) -> str:
+    """
+    Handle a tool call from OpenAI and return the follow-up response.
+    """
+    print(f"[Tool] Handling tool call: {tool_name} with args: {tool_args}")
+    
+    if tool_name == "update_status":
+        status = tool_args.get("status", "unknown")
+        
+        # Update the call status
+        status_data = {
+            "call_outcome": "In-Transit Update" if status == "driving" else "Arrival Confirmation" if status == "arrived" else "Status Update",
+            "driver_status": status.title(),
+            "current_location": tool_args.get("location"),
+            "eta": tool_args.get("eta"),
+            "delay_reason": tool_args.get("delay_reason", "None"),
+            "door_number": tool_args.get("door_number"),
+            "unloading_status": "In Progress" if status == "unloading" else "N/A",
+            "notes": tool_args.get("notes")
+        }
+        
+        # Remove None values
+        status_data = {k: v for k, v in status_data.items() if v is not None}
+        
+        update_call_status(call_id, status_data)
+        
+        # Save to database immediately
+        await save_call_status_to_db(call_id, call_id)
+        
+        # Get current accumulated data for follow-up decision
+        current_data = get_call_status(call_id)
+        
+        # Generate follow-up question
+        follow_up = get_follow_up_for_status(status, current_data)
+        return follow_up
+    
+    elif tool_name == "escalate_emergency":
+        emergency_type = tool_args.get("emergency_type", "other")
+        location = tool_args.get("location", "Unknown")
+        
+        # Update status with EMERGENCY flag
+        status_data = {
+            "status": "EMERGENCY",
+            "call_outcome": "Emergency Escalation",
+            "emergency_type": emergency_type.title(),
+            "emergency_location": location,
+            "escalation_status": "Connected to Human Dispatcher",
+            "requires_immediate_attention": True
+        }
+        
+        update_call_status(call_id, status_data)
+        
+        # Save to database IMMEDIATELY for emergencies
+        await save_call_status_to_db(call_id, call_id)
+        
+        # Log the emergency
+        print(f"[EMERGENCY] Type: {emergency_type}, Location: {location}, Call: {call_id}")
+        
+        # Return the exact response required
+        return "I am connecting you to a live dispatcher immediately. Please stay on the line."
+    
+    return "Thank you for that information. Is there anything else?"
+
+
 async def stream_openai_response(
     websocket: WebSocket, 
     conversation_history: list,
-    response_id: int
+    response_id: int,
+    call_id: str = ""
 ):
-    """Stream OpenAI response to Retell WebSocket."""
+    """Stream OpenAI response to Retell WebSocket with tool support."""
     try:
         client = get_openai_client()
-        stream = await client.chat.completions.create(
+        
+        # First, make a non-streaming call to check for tool usage
+        response = await client.chat.completions.create(
             model="gpt-4o-mini",
             messages=conversation_history,
-            stream=True,
+            tools=LOGISTICS_TOOLS,
+            tool_choice="auto",
             temperature=0.7,
             max_tokens=500
         )
         
-        full_response = ""
+        assistant_message = response.choices[0].message
         
-        async for chunk in stream:
-            if chunk.choices[0].delta.content:
-                content = chunk.choices[0].delta.content
-                full_response += content
-                
-                # Send each chunk to Retell
-                await send_response(websocket, content, response_id, end_of_response=False)
-        
-        # Signal end of response
-        await websocket.send_json({
-            "response_id": response_id,
-            "content": "",
-            "content_complete": True,
-            "end_call": False
-        })
-        
-        # Add assistant response to history
-        conversation_history.append({
-            "role": "assistant",
-            "content": full_response
-        })
-        
-        print(f"[OpenAI] Full response: {full_response[:100]}...")
+        # Check if a tool was called
+        if assistant_message.tool_calls:
+            tool_call = assistant_message.tool_calls[0]
+            tool_name = tool_call.function.name
+            tool_args = json.loads(tool_call.function.arguments)
+            
+            print(f"[OpenAI] Tool called: {tool_name}")
+            
+            # Add assistant message with tool call to history
+            conversation_history.append({
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": tool_call.id,
+                    "type": "function",
+                    "function": {
+                        "name": tool_name,
+                        "arguments": tool_call.function.arguments
+                    }
+                }]
+            })
+            
+            # Execute the tool and get follow-up
+            follow_up = await handle_tool_call(call_id, tool_name, tool_args, conversation_history)
+            
+            # Add tool result to conversation
+            conversation_history.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "content": f"Status updated successfully. Follow-up: {follow_up}"
+            })
+            
+            # Get the final response from OpenAI with the follow-up
+            final_response = await client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=conversation_history,
+                temperature=0.7,
+                max_tokens=200
+            )
+            
+            full_response = final_response.choices[0].message.content or follow_up
+            
+            # Stream the response word by word for more natural speech
+            words = full_response.split()
+            for i, word in enumerate(words):
+                chunk = word + (" " if i < len(words) - 1 else "")
+                await send_response(websocket, chunk, response_id, end_of_response=False)
+            
+            # Signal end
+            await websocket.send_json({
+                "response_id": response_id,
+                "content": "",
+                "content_complete": True,
+                "end_call": False
+            })
+            
+            conversation_history.append({
+                "role": "assistant",
+                "content": full_response
+            })
+            
+            print(f"[OpenAI] Tool response: {full_response[:100]}...")
+            
+        else:
+            # No tool call, stream the regular response
+            full_response = assistant_message.content or ""
+            
+            # Stream word by word
+            words = full_response.split()
+            for i, word in enumerate(words):
+                chunk = word + (" " if i < len(words) - 1 else "")
+                await send_response(websocket, chunk, response_id, end_of_response=False)
+            
+            # Signal end
+            await websocket.send_json({
+                "response_id": response_id,
+                "content": "",
+                "content_complete": True,
+                "end_call": False
+            })
+            
+            conversation_history.append({
+                "role": "assistant",
+                "content": full_response
+            })
+            
+            print(f"[OpenAI] Full response: {full_response[:100]}...")
         
     except Exception as e:
-        print(f"[OpenAI] Error streaming response: {e}")
+        print(f"[OpenAI] Error in response: {e}")
+        import traceback
+        traceback.print_exc()
         await send_response(
             websocket,
             "I apologize, I'm having trouble processing that. Could you repeat?",
