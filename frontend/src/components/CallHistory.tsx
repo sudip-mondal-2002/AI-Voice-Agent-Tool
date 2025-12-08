@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
-import type { CallLog } from '../api/client';
+import type { CallLog, StructuredAnalysis } from '../api/client';
 
-// Helper to safely get string values from analysis
-const getAnalysisValue = (analysis: Record<string, unknown> | null, key: string): string => {
+// Helper to safely get string values from analysis (excludes action_items which is an array)
+type StringKeys = Exclude<keyof StructuredAnalysis, 'action_items'>;
+const getAnalysisValue = (analysis: StructuredAnalysis | null, key: StringKeys): string => {
   if (!analysis || !analysis[key]) return '';
-  return String(analysis[key]);
+  return analysis[key];
 };
 
 interface CallDetailModalProps {
@@ -252,9 +253,9 @@ export function CallHistory({ refreshTrigger }: CallHistoryProps) {
     return colors[status] || 'bg-gray-100 text-gray-800';
   };
 
-  const getOutcomeIcon = (analysis: Record<string, unknown> | null) => {
+  const getOutcomeIcon = (analysis: StructuredAnalysis | null): string => {
     if (!analysis) return '❓';
-    const outcome = analysis.call_outcome as string;
+    const outcome = analysis.call_outcome;
     if (!outcome) return '❓';
     
     switch (outcome) {

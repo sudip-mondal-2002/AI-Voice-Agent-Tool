@@ -37,13 +37,27 @@ export interface RegisterCallResponse {
   call_id: string;
 }
 
+export interface StructuredAnalysis {
+  call_outcome: string;
+  driver_status: string;
+  current_location: string;
+  eta: string;
+  delay_reason: string;
+  unloading_status: string;
+  summary: string;
+  door_number: string;
+  driver_sentiment: string;
+  emergency_details: string;
+  action_items: string[];
+}
+
 export interface CallLog {
   id: string;
   driver_name: string;
   phone_number: string;
   load_id: string;
   transcript: string | null;
-  structured_analysis: Record<string, unknown> | null;
+  structured_analysis: StructuredAnalysis | null;
   status: string;
   retell_call_id: string | null;
   created_at: string;
