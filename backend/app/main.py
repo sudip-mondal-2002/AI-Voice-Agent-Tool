@@ -1,33 +1,19 @@
-from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import init_db
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Lifespan context manager for startup/shutdown events."""
-    # Startup: Initialize database tables
-    await init_db()
-    yield
-    # Shutdown: cleanup if needed
+from app.retell_handler import handle_retell_websocket
 
 
 app = FastAPI(
     title="AI Voice Agent API",
     description="Backend API for AI Voice Agent Tool - Logistics Dispatch System",
-    version="1.0.0",
-    lifespan=lifespan
+    version="1.0.0"
 )
 
 # CORS middleware configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",  # Vite dev server
-        "http://127.0.0.1:5173",
-    ],
-    allow_credentials=True,
+    allow_origins=["*"],  # Allow all origins for Retell AI WebSocket connections
+    allow_credentials=False,  # Must be False when allow_origins is ["*"]
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -47,3 +33,15 @@ async def root():
         "version": "1.0.0",
         "docs": "/docs"
     }
+
+
+@app.websocket("/llm-websocket/{call_id}")
+async def retell_websocket_endpoint(websocket: WebSocket, call_id: str):
+    """
+    WebSocket endpoint for Retell AI Custom LLM integration.
+    
+    This endpoint handles the Retell AI WebSocket protocol:
+    - Receives call config and transcript updates
+    - Streams OpenAI responses back to Retell
+    """
+    await handle_retell_websocket(websocket, call_id)
