@@ -1,0 +1,135 @@
+import { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
+import { api } from '../api/client';
+import type { AgentConfig as AgentConfigType } from '../api/client';
+
+export function AgentConfig() {
+  const [systemPrompt, setSystemPrompt] = useState('');
+  const [voiceId, setVoiceId] = useState('');
+  const [agentName, setAgentName] = useState('Dispatch Agent');
+  const [isLoading, setIsLoading] = useState(false);
+  const [currentConfig, setCurrentConfig] = useState<AgentConfigType | null>(null);
+
+  // Load the latest config on mount
+  useEffect(() => {
+    loadLatestConfig();
+  }, []);
+
+  const loadLatestConfig = async () => {
+    try {
+      const config = await api.getLatestConfig();
+      if (config) {
+        setCurrentConfig(config);
+        setSystemPrompt(config.system_prompt);
+        setVoiceId(config.voice_id);
+        setAgentName(config.agent_name);
+      }
+    } catch (error) {
+      console.error('Failed to load config:', error);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!systemPrompt.trim()) {
+      toast.error('System prompt is required');
+      return;
+    }
+    if (!voiceId.trim()) {
+      toast.error('Voice ID is required');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const newConfig = await api.createConfig({
+        agent_name: agentName,
+        system_prompt: systemPrompt,
+        voice_id: voiceId,
+      });
+      setCurrentConfig(newConfig);
+      toast.success('Agent configuration saved successfully!');
+    } catch (error) {
+      console.error('Failed to save config:', error);
+      toast.error('Failed to save configuration');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-lg shadow-md p-6">
+      <h2 className="text-2xl font-bold text-gray-800 mb-6">Agent Configuration</h2>
+      
+      <div className="space-y-4">
+        {/* Agent Name */}
+        <div>
+          <label htmlFor="agentName" className="block text-sm font-medium text-gray-700 mb-1">
+            Agent Name
+          </label>
+          <input
+            type="text"
+            id="agentName"
+            value={agentName}
+            onChange={(e) => setAgentName(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g., Dispatch Agent"
+          />
+        </div>
+
+        {/* Voice ID */}
+        <div>
+          <label htmlFor="voiceId" className="block text-sm font-medium text-gray-700 mb-1">
+            Voice ID
+          </label>
+          <input
+            type="text"
+            id="voiceId"
+            value={voiceId}
+            onChange={(e) => setVoiceId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g., eleven_multilingual_v2"
+          />
+          <p className="mt-1 text-sm text-gray-500">
+            Enter the voice ID from Retell AI
+          </p>
+        </div>
+
+        {/* System Prompt */}
+        <div>
+          <label htmlFor="systemPrompt" className="block text-sm font-medium text-gray-700 mb-1">
+            System Prompt
+          </label>
+          <textarea
+            id="systemPrompt"
+            value={systemPrompt}
+            onChange={(e) => setSystemPrompt(e.target.value)}
+            rows={10}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm"
+            placeholder="Enter the system prompt that defines the agent's behavior..."
+          />
+          <p className="mt-1 text-sm text-gray-500">
+            Define the agent's personality, role, and conversation guidelines
+          </p>
+        </div>
+
+        {/* Save Button */}
+        <div className="flex items-center justify-between pt-4">
+          <div className="text-sm text-gray-500">
+            {currentConfig && (
+              <span>
+                Last updated: {new Date(currentConfig.updated_at).toLocaleString()}
+              </span>
+            )}
+          </div>
+          <button
+            onClick={handleSave}
+            disabled={isLoading}
+            className="px-6 py-2 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {isLoading ? 'Saving...' : 'Save Configuration'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
