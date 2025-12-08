@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from app.retell_handler import handle_retell_websocket
-from app.routers import config, calls
+from app.routers import config, calls, webhook
 from app.database import init_db
 
 
@@ -23,6 +23,7 @@ app = FastAPI(
 # Include routers
 app.include_router(config.router)
 app.include_router(calls.router)
+app.include_router(webhook.router)
 
 # CORS middleware configuration
 app.add_middleware(

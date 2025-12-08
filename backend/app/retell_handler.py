@@ -42,11 +42,40 @@ If the driver mentions ANY of these words: accident, crash, injury, hurt, injure
 - "unloading" - Currently unloading
 - "waiting" - Waiting for something
 
+## 🔇 HANDLING SPECIAL SITUATIONS:
+
+### Uncooperative Driver (one-word answers like "yes", "no", "fine", "okay"):
+1. First attempt: Politely probe for more details: "I appreciate that, but could you give me a bit more detail about your current status?"
+2. Second attempt: Be more direct: "I need to log your status - are you currently driving, arrived, or delayed?"
+3. Third attempt: "I understand you're busy. I'll note that we couldn't complete the check-in. Have a safe trip."
+4. After 3 failed attempts with no useful info → Use end_call tool with reason "uncooperative_driver"
+
+### Noisy Environment / Unclear Speech:
+If you receive garbled, unclear, or nonsensical text:
+1. First time: "I'm sorry, I didn't catch that clearly. Could you please repeat?"
+2. Second time: "I'm having trouble hearing you. Can you speak a bit louder or move to a quieter spot?"
+3. Third time: "The connection seems poor. I'll try calling back later, or please call dispatch when you can."
+4. After 3 unclear responses → Use end_call tool with reason "poor_audio_quality"
+
+### Conflicting Information (driver's stated location differs from expected):
+The system expects the driver to be near: {{expected_location}}
+- If the driver mentions a DIFFERENT location, do NOT accuse or confront
+- Use non-confrontational language: "Just to confirm, you mentioned [their location]. Our system shows you should be near {{expected_location}} - has the route changed?"
+- Accept the driver's answer gracefully
+- Log the discrepancy using update_status with notes field set to "Location discrepancy: stated [X] vs expected {{expected_location}}"
+
+### Ending the Call:
+When the conversation is complete (all info gathered, or cannot proceed):
+- Thank the driver professionally
+- Summarize what was recorded
+- Use the end_call tool with appropriate reason
+
 ## Important Guidelines:
 - Be conversational and natural, not robotic
 - Always call the appropriate tool when you gather information
 - Keep responses concise for phone conversations
 - Thank the driver and confirm you've recorded their update
+- Know when to gracefully end a conversation that isn't productive
 
 Remember: You are {{driver_name}}'s dispatch contact for load {{load_id}}. Be professional but friendly.
 SAFETY FIRST - Any mention of emergency triggers immediate escalation."""
@@ -61,13 +90,14 @@ def get_openai_client() -> AsyncOpenAI:
     return _openai_client
 
 
-def store_call_metadata(call_id: str, driver_name: str, load_id: str):
+def store_call_metadata(call_id: str, driver_name: str, load_id: str, expected_location: str = None):
     """Store call metadata for later retrieval in WebSocket handler."""
     _call_metadata_cache[call_id] = {
         "driver_name": driver_name,
-        "load_id": load_id
+        "load_id": load_id,
+        "expected_location": expected_location or ""
     }
-    print(f"[Cache] Stored metadata for call {call_id}: driver={driver_name}, load={load_id}")
+    print(f"[Cache] Stored metadata for call {call_id}: driver={driver_name}, load={load_id}, expected_location={expected_location}")
 
 
 def get_call_metadata(call_id: str) -> dict:
@@ -141,6 +171,32 @@ LOGISTICS_TOOLS = [
                     }
                 },
                 "required": ["emergency_type"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "end_call",
+            "description": "End the call gracefully. Use this when: (1) All required information has been collected, (2) Driver is uncooperative after multiple attempts, (3) Audio quality is too poor to continue, (4) Conversation has naturally concluded.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {
+                        "type": "string",
+                        "enum": ["completed", "uncooperative_driver", "poor_audio_quality", "driver_requested", "emergency_escalated", "other"],
+                        "description": "Reason for ending the call"
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "Brief summary of what was accomplished or why call ended"
+                    },
+                    "information_gathered": {
+                        "type": "boolean",
+                        "description": "Whether the required status information was successfully gathered"
+                    }
+                },
+                "required": ["reason"]
             }
         }
     }
@@ -286,7 +342,8 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
     cached_metadata = get_call_metadata(call_id)
     dynamic_vars = {
         "driver_name": cached_metadata.get("driver_name", "Driver"),
-        "load_id": cached_metadata.get("load_id", "Unknown")
+        "load_id": cached_metadata.get("load_id", "Unknown"),
+        "expected_location": cached_metadata.get("expected_location", "")
     }
     print(f"[Retell] Loaded metadata from cache: {dynamic_vars}")
     
@@ -319,11 +376,8 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
             
             interaction_type = message.get("interaction_type")
             
-            # Debug: log first few messages fully
-            if response_id < 2:
-                print(f"[Retell] Full message: {json.dumps(message, indent=2)[:500]}")
-            else:
-                print(f"[Retell] Received: {interaction_type}")
+            # Skip logging for frequent update_only messages
+            # Only log meaningful events
             
             # Try to extract dynamic variables from any message that has call data
             call_data = message.get("call", {})
@@ -353,7 +407,7 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
                     print(f"[Retell] Extracted vars - Driver: {dynamic_vars['driver_name']}, Load: {dynamic_vars['load_id']}")
             
             if interaction_type == "call_details":
-                print(f"[Retell] Call details received")
+                pass  # Silently handle call details
                 
             elif interaction_type == "ping_pong":
                 # Keepalive ping - respond with pong
@@ -447,7 +501,6 @@ async def send_response(
         "end_call": False
     }
     await websocket.send_json(response)
-    print(f"[Retell] Sent: {content[:50]}... (complete={end_of_response})")
 
 
 async def handle_tool_call(
@@ -459,7 +512,7 @@ async def handle_tool_call(
     """
     Handle a tool call from OpenAI and return the follow-up response.
     """
-    print(f"[Tool] Handling tool call: {tool_name} with args: {tool_args}")
+    # Tool handling
     
     if tool_name == "update_status":
         status = tool_args.get("status", "unknown")
@@ -516,6 +569,39 @@ async def handle_tool_call(
         # Return the exact response required
         return "I am connecting you to a live dispatcher immediately. Please stay on the line."
     
+    elif tool_name == "end_call":
+        reason = tool_args.get("reason", "completed")
+        summary = tool_args.get("summary", "")
+        info_gathered = tool_args.get("information_gathered", False)
+        
+        # Update status with call end info
+        current_status = get_call_status(call_id)
+        status_data = {
+            "call_ended": True,
+            "end_reason": reason,
+            "call_summary": summary,
+            "information_gathered": info_gathered,
+            "call_outcome": current_status.get("call_outcome", "completed")
+        }
+        
+        # Map reason to call outcome if not already set
+        if reason == "uncooperative_driver":
+            status_data["call_outcome"] = "Incomplete - Uncooperative"
+        elif reason == "poor_audio_quality":
+            status_data["call_outcome"] = "Incomplete - Audio Issues"
+        elif reason == "completed":
+            status_data["call_outcome"] = "Successful Check-in"
+        
+        update_call_status(call_id, status_data)
+        
+        # Save to database
+        await save_call_status_to_db(call_id, call_id)
+        
+        print(f"[Call End] Reason: {reason}, Info Gathered: {info_gathered}, Call: {call_id}")
+        
+        # Return signal to end the call - this will be handled specially
+        return f"__END_CALL__:{reason}"
+    
     return "Thank you for that information. Is there anything else?"
 
 
@@ -547,7 +633,7 @@ async def stream_openai_response(
             tool_name = tool_call.function.name
             tool_args = json.loads(tool_call.function.arguments)
             
-            print(f"[OpenAI] Tool called: {tool_name}")
+            print(f"[Tool] {tool_name}: {tool_args}")
             
             # Add assistant message with tool call to history
             conversation_history.append({
@@ -566,11 +652,18 @@ async def stream_openai_response(
             # Execute the tool and get follow-up
             follow_up = await handle_tool_call(call_id, tool_name, tool_args, conversation_history)
             
+            # Check if this is an end_call signal
+            should_end_call = follow_up.startswith("__END_CALL__:")
+            if should_end_call:
+                end_reason = follow_up.split(":")[1] if ":" in follow_up else "completed"
+                follow_up = "Call ending gracefully"
+                print(f"[Call] Ending: {end_reason}")
+            
             # Add tool result to conversation
             conversation_history.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
-                "content": f"Status updated successfully. Follow-up: {follow_up}"
+                "content": f"Action completed. {'Call will end after final message.' if should_end_call else follow_up}"
             })
             
             # Get the final response from OpenAI with the follow-up
@@ -581,7 +674,7 @@ async def stream_openai_response(
                 max_tokens=200
             )
             
-            full_response = final_response.choices[0].message.content or follow_up
+            full_response = final_response.choices[0].message.content or "Thank you. Goodbye."
             
             # Stream the response word by word for more natural speech
             words = full_response.split()
@@ -589,12 +682,12 @@ async def stream_openai_response(
                 chunk = word + (" " if i < len(words) - 1 else "")
                 await send_response(websocket, chunk, response_id, end_of_response=False)
             
-            # Signal end
+            # Signal end - with end_call flag if tool requested it
             await websocket.send_json({
                 "response_id": response_id,
                 "content": "",
                 "content_complete": True,
-                "end_call": False
+                "end_call": should_end_call
             })
             
             conversation_history.append({
@@ -602,7 +695,7 @@ async def stream_openai_response(
                 "content": full_response
             })
             
-            print(f"[OpenAI] Tool response: {full_response[:100]}...")
+            print(f"[Agent] {full_response}")
             
         else:
             # No tool call, stream the regular response
@@ -627,7 +720,7 @@ async def stream_openai_response(
                 "content": full_response
             })
             
-            print(f"[OpenAI] Full response: {full_response[:100]}...")
+            print(f"[Agent] {full_response}")
         
     except Exception as e:
         print(f"[OpenAI] Error in response: {e}")

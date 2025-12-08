@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     
     # Retell AI
     retell_api_key: str = ""
+    retell_agent_id: str = ""  # Default Retell Agent ID
     
     # OpenAI
     openai_api_key: str
