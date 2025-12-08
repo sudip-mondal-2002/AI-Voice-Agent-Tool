@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Optional, Any
 from sqlalchemy import String, Text, DateTime, JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
@@ -47,11 +48,11 @@ class CallLog(Base):
     driver_name: Mapped[str] = mapped_column(String(255), nullable=False)
     phone_number: Mapped[str] = mapped_column(String(50), nullable=False)
     load_id: Mapped[str] = mapped_column(String(100), nullable=False)
-    transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
-    structured_analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    transcript: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    structured_analysis: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="pending")
-    retell_call_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    agent_config_id: Mapped[uuid.UUID | None] = mapped_column(
+    retell_call_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    agent_config_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), 
         nullable=True
     )

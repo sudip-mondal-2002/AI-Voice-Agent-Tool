@@ -1,13 +1,27 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from app.retell_handler import handle_retell_websocket
+from app.routers import config
+from app.database import init_db
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialize database on startup."""
+    await init_db()
+    yield
 
 
 app = FastAPI(
     title="AI Voice Agent API",
     description="Backend API for AI Voice Agent Tool - Logistics Dispatch System",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
+
+# Include routers
+app.include_router(config.router)
 
 # CORS middleware configuration
 app.add_middleware(

@@ -1,12 +1,15 @@
 import json
 from fastapi import WebSocket, WebSocketDisconnect
 from openai import AsyncOpenAI
+from sqlalchemy import select, desc
 from app.config import get_settings
+from app.database import get_session_maker
+from app.models import AgentConfig
 
 # Lazy initialization for OpenAI client
 _openai_client = None
 
-# Default system prompt - will be replaced with DB-driven prompts later
+# Default system prompt - used when no config exists in database
 DEFAULT_SYSTEM_PROMPT = "You are a helpful logistics assistant."
 
 
@@ -17,6 +20,25 @@ def get_openai_client() -> AsyncOpenAI:
         settings = get_settings()
         _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
     return _openai_client
+
+
+async def get_latest_system_prompt() -> str:
+    """Fetch the latest system prompt from database."""
+    try:
+        session_maker = get_session_maker()
+        async with session_maker() as session:
+            result = await session.execute(
+                select(AgentConfig).order_by(desc(AgentConfig.created_at)).limit(1)
+            )
+            config = result.scalar_one_or_none()
+            if config:
+                print(f"[Config] Using agent config: {config.agent_name}")
+                return config.system_prompt
+    except Exception as e:
+        print(f"[Config] Error fetching config: {e}")
+    
+    print("[Config] Using default system prompt")
+    return DEFAULT_SYSTEM_PROMPT
 
 
 async def handle_retell_websocket(websocket: WebSocket, call_id: str):
@@ -30,9 +52,12 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
     """
     await websocket.accept()
     
+    # Fetch the latest system prompt from database
+    system_prompt = await get_latest_system_prompt()
+    
     # Conversation history for context
     conversation_history = [
-        {"role": "system", "content": DEFAULT_SYSTEM_PROMPT}
+        {"role": "system", "content": system_prompt}
     ]
     
     # Response ID counter - must be tracked per interaction
