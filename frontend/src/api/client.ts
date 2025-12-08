@@ -16,14 +16,38 @@ export interface AgentConfigCreate {
 }
 
 export interface RegisterCallRequest {
-  agent_id: string;
+  agent_id?: string;  // Optional - uses backend default if not provided
   driver_name: string;
   load_id: string;
+  expected_location?: string;  // Expected GPS/system location for comparison
+}
+
+export interface VoiceOption {
+  id: string;
+  name: string;
+}
+
+export interface FrontendConfig {
+  agent_id: string;
+  voice_options: VoiceOption[];
 }
 
 export interface RegisterCallResponse {
   access_token: string;
   call_id: string;
+}
+
+export interface CallLog {
+  id: string;
+  driver_name: string;
+  phone_number: string;
+  load_id: string;
+  transcript: string | null;
+  structured_analysis: Record<string, unknown> | null;
+  status: string;
+  retell_call_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export const api = {
@@ -67,6 +91,16 @@ export const api = {
     return response.json();
   },
 
+  async getFrontendConfig(): Promise<FrontendConfig> {
+    const response = await fetch(`${API_BASE_URL}/api/calls/config`);
+    
+    if (!response.ok) {
+      throw new Error(`Failed to fetch config: ${response.statusText}`);
+    }
+    
+    return response.json();
+  },
+
   async registerCall(request: RegisterCallRequest): Promise<RegisterCallResponse> {
     const response = await fetch(`${API_BASE_URL}/api/calls/register-call`, {
       method: 'POST',
@@ -79,6 +113,29 @@ export const api = {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       throw new Error(error.detail || 'Failed to register call');
+    }
+    
+    return response.json();
+  },
+
+  async getCallHistory(limit: number = 50, status?: string): Promise<CallLog[]> {
+    const params = new URLSearchParams({ limit: limit.toString() });
+    if (status) params.append('status', status);
+    
+    const response = await fetch(`${API_BASE_URL}/api/calls/history?${params}`);
+    
+    if (!response.ok) {
+      throw new Error(`Failed to fetch call history: ${response.statusText}`);
+    }
+    
+    return response.json();
+  },
+
+  async getCallDetail(callId: string): Promise<CallLog> {
+    const response = await fetch(`${API_BASE_URL}/api/calls/history/${callId}`);
+    
+    if (!response.ok) {
+      throw new Error(`Failed to fetch call detail: ${response.statusText}`);
     }
     
     return response.json();

@@ -1,8 +1,18 @@
+import { useState } from 'react';
 import { Toaster } from 'react-hot-toast';
 import { AgentConfig } from './components/AgentConfig';
 import { CallDashboard } from './components/CallDashboard';
+import { CallHistory } from './components/CallHistory';
 
 function App() {
+  // Counter to trigger call history refresh when a call ends
+  const [historyRefreshTrigger, setHistoryRefreshTrigger] = useState(0);
+
+  const handleCallEnded = () => {
+    // Increment trigger to refresh call history
+    setHistoryRefreshTrigger(prev => prev + 1);
+  };
+
   return (
     <div className="min-h-screen bg-gray-100">
       <Toaster position="top-right" />
@@ -21,10 +31,13 @@ function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
-        <div className="grid lg:grid-cols-2 gap-6">
+        <div className="grid lg:grid-cols-2 gap-6 mb-8">
           <AgentConfig />
-          <CallDashboard />
+          <CallDashboard onCallEnded={handleCallEnded} />
         </div>
+        
+        {/* Call History Section */}
+        <CallHistory refreshTrigger={historyRefreshTrigger} />
       </main>
     </div>
   );

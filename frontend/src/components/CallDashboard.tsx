@@ -1,21 +1,41 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { RetellWebClient } from 'retell-client-js-sdk';
 import { api } from '../api/client';
 
-// You need to set this to your Retell Agent ID
-const RETELL_AGENT_ID = import.meta.env.VITE_RETELL_AGENT_ID || '';
-
 type CallStatus = 'idle' | 'connecting' | 'connected' | 'ended' | 'error';
 
-export function CallDashboard() {
+interface CallDashboardProps {
+  onCallEnded?: () => void;  // Callback when call ends for refreshing history
+}
+
+export function CallDashboard({ onCallEnded }: CallDashboardProps) {
   const [driverName, setDriverName] = useState('');
   const [loadId, setLoadId] = useState('');
-  const [agentId, setAgentId] = useState(RETELL_AGENT_ID);
+  const [expectedLocation, setExpectedLocation] = useState('');
+  const [agentId, setAgentId] = useState('');
+  const [defaultAgentId, setDefaultAgentId] = useState('');
   const [callStatus, setCallStatus] = useState<CallStatus>('idle');
   const [currentCallId, setCurrentCallId] = useState<string | null>(null);
+  const [showAgentOverride, setShowAgentOverride] = useState(false);
   
   const retellClientRef = useRef<RetellWebClient | null>(null);
+
+  // Load config on mount
+  useEffect(() => {
+    const loadConfig = async () => {
+      try {
+        const config = await api.getFrontendConfig();
+        setDefaultAgentId(config.agent_id);
+        if (!agentId) {
+          setAgentId(config.agent_id);
+        }
+      } catch (error) {
+        console.error('Failed to load config:', error);
+      }
+    };
+    loadConfig();
+  }, []);
 
   const handleStartCall = async () => {
     if (!driverName.trim()) {
@@ -26,19 +46,16 @@ export function CallDashboard() {
       toast.error('Load ID is required');
       return;
     }
-    if (!agentId.trim()) {
-      toast.error('Agent ID is required');
-      return;
-    }
 
     setCallStatus('connecting');
     
     try {
       // Register the call with our backend
       const { access_token, call_id } = await api.registerCall({
-        agent_id: agentId,
+        agent_id: showAgentOverride ? agentId : undefined,  // Use backend default if not overriding
         driver_name: driverName,
         load_id: loadId,
+        expected_location: expectedLocation || undefined,
       });
       
       setCurrentCallId(call_id);
@@ -59,6 +76,10 @@ export function CallDashboard() {
         console.log('[Retell] Call ended');
         setCallStatus('ended');
         toast('Call ended', { icon: '📞' });
+        // Trigger callback to refresh call history
+        if (onCallEnded) {
+          setTimeout(() => onCallEnded(), 1500);  // Small delay to let backend process
+        }
       });
       
       retellClient.on('error', (error) => {
@@ -118,26 +139,10 @@ export function CallDashboard() {
       <h2 className="text-2xl font-bold text-gray-800 mb-6">Call Dashboard</h2>
       
       <div className="space-y-4">
-        {/* Agent ID */}
-        <div>
-          <label htmlFor="agentId" className="block text-sm font-medium text-gray-700 mb-1">
-            Retell Agent ID
-          </label>
-          <input
-            type="text"
-            id="agentId"
-            value={agentId}
-            onChange={(e) => setAgentId(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            placeholder="agent_xxxxx"
-            disabled={callStatus === 'connecting' || callStatus === 'connected'}
-          />
-        </div>
-
         {/* Driver Name */}
         <div>
           <label htmlFor="driverName" className="block text-sm font-medium text-gray-700 mb-1">
-            Driver Name
+            Driver Name *
           </label>
           <input
             type="text"
@@ -153,7 +158,7 @@ export function CallDashboard() {
         {/* Load ID */}
         <div>
           <label htmlFor="loadId" className="block text-sm font-medium text-gray-700 mb-1">
-            Load ID
+            Load ID *
           </label>
           <input
             type="text"
@@ -164,6 +169,52 @@ export function CallDashboard() {
             placeholder="e.g., 7891-B"
             disabled={callStatus === 'connecting' || callStatus === 'connected'}
           />
+        </div>
+
+        {/* Expected Location */}
+        <div>
+          <label htmlFor="expectedLocation" className="block text-sm font-medium text-gray-700 mb-1">
+            Expected Location (GPS/System)
+          </label>
+          <input
+            type="text"
+            id="expectedLocation"
+            value={expectedLocation}
+            onChange={(e) => setExpectedLocation(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="e.g., I-10 near Phoenix, AZ"
+            disabled={callStatus === 'connecting' || callStatus === 'connected'}
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            Agent will compare driver's stated location against this
+          </p>
+        </div>
+
+        {/* Agent ID Override */}
+        <div className="border-t pt-4">
+          <div className="flex items-center gap-2 mb-2">
+            <input
+              type="checkbox"
+              id="showAgentOverride"
+              checked={showAgentOverride}
+              onChange={(e) => setShowAgentOverride(e.target.checked)}
+              className="rounded text-blue-600"
+              disabled={callStatus === 'connecting' || callStatus === 'connected'}
+            />
+            <label htmlFor="showAgentOverride" className="text-sm text-gray-600">
+              Override Agent ID {defaultAgentId && `(default: ${defaultAgentId.slice(0, 15)}...)`}
+            </label>
+          </div>
+          {showAgentOverride && (
+            <input
+              type="text"
+              value={agentId}
+              onChange={(e) => setAgentId(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="agent_xxxxx"
+              disabled={callStatus === 'connecting' || callStatus === 'connected'}
+            />
+          )}
         </div>
 
         {/* Call Status */}
@@ -210,10 +261,10 @@ export function CallDashboard() {
         <div className="mt-4 p-4 bg-blue-50 rounded-md">
           <h3 className="text-sm font-medium text-blue-800 mb-2">Instructions</h3>
           <ul className="text-sm text-blue-700 space-y-1">
-            <li>• Enter your Retell Agent ID from the Retell dashboard</li>
-            <li>• Fill in the driver name and load ID for the test call</li>
-            <li>• Click "Start Test Call" to begin - allow microphone access</li>
-            <li>• The system prompt will use {'{{driver_name}}'} and {'{{load_id}}'} placeholders</li>
+            <li>• Enter driver name and load ID (required)</li>
+            <li>• Optionally enter expected location for GPS comparison</li>
+            <li>• Click "Start Test Call" - allow microphone access</li>
+            <li>• Say things like "I'm driving", "I've arrived", or report an emergency</li>
           </ul>
         </div>
       </div>

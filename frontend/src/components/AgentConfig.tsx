@@ -12,7 +12,6 @@ Your primary goal is to get a status update on the load delivery.
 If the driver mentions ANY of these words: accident, crash, injury, hurt, injured, emergency, fire, medical, ambulance, hospital, danger, unsafe, collision, hit
 → IMMEDIATELY call escalate_emergency tool
 → Do NOT ask any follow-up questions about the load
-→ Do NOT continue normal conversation
 → Priority is SAFETY, not delivery status
 
 ## Normal Conversation Flow (only if NO emergency):
@@ -23,21 +22,36 @@ If the driver mentions ANY of these words: accident, crash, injury, hurt, injure
    - If ARRIVED: Ask for door number
    - If DELAYED: Ask for reason and new ETA
 
-## Status Types to Track:
-- "driving" - Still en route
-- "arrived" - At destination
-- "delayed" - Running late
-- "unloading" - Currently unloading
-- "waiting" - Waiting for something
+## 🔇 HANDLING SPECIAL SITUATIONS:
 
-## Important Guidelines:
-- Be conversational and natural, not robotic
-- Always call the appropriate tool when you gather information
-- Keep responses concise for phone conversations
-- Thank the driver and confirm you've recorded their update
+### Uncooperative Driver (one-word answers):
+1. First: Politely probe for details
+2. Second: Be more direct about needing status
+3. Third: Acknowledge and end call gracefully
+4. Use end_call tool with reason "uncooperative_driver"
 
-Remember: You are {{driver_name}}'s dispatch contact for load {{load_id}}. Be professional but friendly.
-SAFETY FIRST - Any mention of emergency triggers immediate escalation.`;
+### Noisy Environment / Unclear Speech:
+1. Ask to repeat (up to 3 times)
+2. Then end call with reason "poor_audio_quality"
+
+### Conflicting Information:
+- Non-confrontational: "Our system shows different area - any route changes?"
+- Accept driver's answer gracefully
+
+### Ending the Call:
+When conversation is complete or cannot proceed:
+- Thank driver and summarize
+- Use end_call tool with appropriate reason
+
+## Status Types: driving, arrived, delayed, unloading, waiting
+
+Remember: Be professional, know when to end unproductive calls.
+SAFETY FIRST - Any emergency triggers immediate escalation.`;
+
+interface VoiceOption {
+  id: string;
+  name: string;
+}
 
 export function AgentConfig() {
   const [systemPrompt, setSystemPrompt] = useState(DEFAULT_PROMPT);
@@ -45,11 +59,26 @@ export function AgentConfig() {
   const [agentName, setAgentName] = useState('Dispatch Agent');
   const [isLoading, setIsLoading] = useState(false);
   const [currentConfig, setCurrentConfig] = useState<AgentConfigType | null>(null);
+  const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>([]);
 
-  // Load the latest config on mount
+  // Load the latest config and voice options on mount
   useEffect(() => {
     loadLatestConfig();
+    loadVoiceOptions();
   }, []);
+
+  const loadVoiceOptions = async () => {
+    try {
+      const config = await api.getFrontendConfig();
+      setVoiceOptions(config.voice_options);
+      // Set default voice if not already set
+      if (!voiceId && config.voice_options.length > 0) {
+        setVoiceId(config.voice_options[0].id);
+      }
+    } catch (error) {
+      console.error('Failed to load voice options:', error);
+    }
+  };
 
   const loadLatestConfig = async () => {
     try {
@@ -116,21 +145,29 @@ export function AgentConfig() {
           />
         </div>
 
-        {/* Voice ID */}
+        {/* Voice Selection */}
         <div>
           <label htmlFor="voiceId" className="block text-sm font-medium text-gray-700 mb-1">
-            Voice ID
+            Voice (ElevenLabs)
           </label>
-          <input
-            type="text"
+          <select
             id="voiceId"
             value={voiceId}
             onChange={(e) => setVoiceId(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            placeholder="e.g., eleven_multilingual_v2"
-          />
+          >
+            {voiceOptions.length === 0 ? (
+              <option value="">Loading voices...</option>
+            ) : (
+              voiceOptions.map((voice) => (
+                <option key={voice.id} value={voice.id}>
+                  {voice.name}
+                </option>
+              ))
+            )}
+          </select>
           <p className="mt-1 text-sm text-gray-500">
-            Enter the voice ID from Retell AI
+            Select voice for the AI agent
           </p>
         </div>
 
