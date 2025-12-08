@@ -3,8 +3,15 @@ import toast from 'react-hot-toast';
 import { api } from '../api/client';
 import type { AgentConfig as AgentConfigType } from '../api/client';
 
+const DEFAULT_PROMPT = `You are a friendly logistics dispatch assistant.
+You are calling {{driver_name}} about load {{load_id}}.
+
+Start the conversation by greeting them by name: "Hi {{driver_name}}, this is Dispatch calling about load {{load_id}}."
+
+Be conversational, helpful, and professional.`;
+
 export function AgentConfig() {
-  const [systemPrompt, setSystemPrompt] = useState('');
+  const [systemPrompt, setSystemPrompt] = useState(DEFAULT_PROMPT);
   const [voiceId, setVoiceId] = useState('');
   const [agentName, setAgentName] = useState('Dispatch Agent');
   const [isLoading, setIsLoading] = useState(false);
@@ -24,8 +31,12 @@ export function AgentConfig() {
         setVoiceId(config.voice_id);
         setAgentName(config.agent_name);
       }
+      // If no config exists, keep the default prompt
     } catch (error) {
-      console.error('Failed to load config:', error);
+      // 404 means no config yet - that's fine, use defaults
+      if (!(error instanceof Error && error.message.includes('404'))) {
+        console.error('Failed to load config:', error);
+      }
     }
   };
 
@@ -108,7 +119,7 @@ export function AgentConfig() {
             placeholder="Enter the system prompt that defines the agent's behavior..."
           />
           <p className="mt-1 text-sm text-gray-500">
-            Define the agent's personality, role, and conversation guidelines
+            Use <code className="bg-gray-100 px-1 rounded">{'{{driver_name}}'}</code> and <code className="bg-gray-100 px-1 rounded">{'{{load_id}}'}</code> as placeholders - they'll be replaced with values from the call.
           </p>
         </div>
 

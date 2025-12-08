@@ -1,5 +1,6 @@
 import { Toaster } from 'react-hot-toast';
 import { AgentConfig } from './components/AgentConfig';
+import { CallDashboard } from './components/CallDashboard';
 
 function App() {
   return (
@@ -20,8 +21,9 @@ function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
-        <div className="grid gap-6">
+        <div className="grid lg:grid-cols-2 gap-6">
           <AgentConfig />
+          <CallDashboard />
         </div>
       </main>
     </div>

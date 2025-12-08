@@ -15,6 +15,17 @@ export interface AgentConfigCreate {
   voice_id: string;
 }
 
+export interface RegisterCallRequest {
+  agent_id: string;
+  driver_name: string;
+  load_id: string;
+}
+
+export interface RegisterCallResponse {
+  access_token: string;
+  call_id: string;
+}
+
 export const api = {
   async createConfig(config: AgentConfigCreate): Promise<AgentConfig> {
     const response = await fetch(`${API_BASE_URL}/api/config/`, {
@@ -51,6 +62,23 @@ export const api = {
     
     if (!response.ok) {
       throw new Error(`Failed to fetch configs: ${response.statusText}`);
+    }
+    
+    return response.json();
+  },
+
+  async registerCall(request: RegisterCallRequest): Promise<RegisterCallResponse> {
+    const response = await fetch(`${API_BASE_URL}/api/calls/register-call`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(request),
+    });
+    
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(error.detail || 'Failed to register call');
     }
     
     return response.json();

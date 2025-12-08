@@ -29,7 +29,15 @@ def get_engine():
     """Get or create the SQLAlchemy async engine."""
     global _engine
     if _engine is None:
-        _engine = create_async_engine(_get_database_url(), echo=True)
+        _engine = create_async_engine(
+            _get_database_url(), 
+            echo=True,
+            # Required for Supabase pgbouncer - disable prepared statement caching
+            connect_args={
+                "statement_cache_size": 0,
+                "prepared_statement_cache_size": 0,
+            }
+        )
     return _engine
 
 

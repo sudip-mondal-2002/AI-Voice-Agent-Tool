@@ -85,6 +85,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
+    { name = "retell-sdk" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "supabase" },
     { name = "uvicorn", extra = ["standard"] },
@@ -100,6 +101,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pydantic-settings", specifier = ">=2.12.0" },
     { name = "python-dotenv", specifier = ">=1.2.1" },
+    { name = "retell-sdk", specifier = ">=4.65.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.44" },
     { name = "supabase", specifier = ">=2.25.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.38.0" },
@@ -937,6 +939,24 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e0/d3/a94e2682131a7454c4e79d98ed097a7881e7753053b85bd8fffc37fdd87e/realtime-2.25.0.tar.gz", hash = "sha256:faafe9a74e3d31febe402672edde9067f509c89cf2adf25d1062694a45821060", size = 18537 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/01/20/be7ad8711f37af32abe51b7a5ce75d676093ec2594c29858dabd0075f069/realtime-2.25.0-py3-none-any.whl", hash = "sha256:42e788933be521d8754824130ddcf92a62b168b67ba75e0d6ef8d5fd92c66ee8", size = 22138 },
+]
+
+[[package]]
+name = "retell-sdk"
+version = "4.65.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "cryptography" },
+    { name = "distro" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0f/9b/6afc879c44a211a96241ec9849aefc07ce99b335221d3c82a6d4f9dbe149/retell_sdk-4.65.0.tar.gz", hash = "sha256:61c4651f04257f55d8cd871549c13518c74e5b530d41c48a82c676da7c5d7b5b", size = 310437 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/86/57/6986fc9283e8776823e660366953186aac0ab436caf6668e5a307c3d8121/retell_sdk-4.65.0-py3-none-any.whl", hash = "sha256:d6498a9264afa3d7dd10030bf6a8230a642a8ee5aa1dda8525d3c80dc0ae001d", size = 322052 },
 ]
 
 [[package]]

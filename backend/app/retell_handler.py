@@ -9,8 +9,17 @@ from app.models import AgentConfig
 # Lazy initialization for OpenAI client
 _openai_client = None
 
+# In-memory cache for call metadata (call_id -> metadata)
+# This stores driver_name and load_id from register-call endpoint
+_call_metadata_cache: dict = {}
+
 # Default system prompt - used when no config exists in database
-DEFAULT_SYSTEM_PROMPT = "You are a helpful logistics assistant."
+DEFAULT_SYSTEM_PROMPT = """You are a friendly logistics dispatch assistant. 
+You are calling {{driver_name}} about load {{load_id}}.
+
+Start the conversation by greeting them by name: "Hi {{driver_name}}, this is Dispatch calling about load {{load_id}}."
+
+Be conversational, helpful, and professional."""
 
 
 def get_openai_client() -> AsyncOpenAI:
@@ -20,6 +29,27 @@ def get_openai_client() -> AsyncOpenAI:
         settings = get_settings()
         _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
     return _openai_client
+
+
+def store_call_metadata(call_id: str, driver_name: str, load_id: str):
+    """Store call metadata for later retrieval in WebSocket handler."""
+    _call_metadata_cache[call_id] = {
+        "driver_name": driver_name,
+        "load_id": load_id
+    }
+    print(f"[Cache] Stored metadata for call {call_id}: driver={driver_name}, load={load_id}")
+
+
+def get_call_metadata(call_id: str) -> dict:
+    """Retrieve call metadata from cache."""
+    return _call_metadata_cache.get(call_id, {})
+
+
+def clear_call_metadata(call_id: str):
+    """Clear call metadata from cache."""
+    if call_id in _call_metadata_cache:
+        del _call_metadata_cache[call_id]
+        print(f"[Cache] Cleared metadata for call {call_id}")
 
 
 async def get_latest_system_prompt() -> str:
@@ -41,6 +71,17 @@ async def get_latest_system_prompt() -> str:
     return DEFAULT_SYSTEM_PROMPT
 
 
+def inject_dynamic_variables(prompt: str, variables: dict) -> str:
+    """
+    Inject dynamic variables into the system prompt.
+    Replaces {{variable_name}} placeholders with actual values.
+    """
+    for key, value in variables.items():
+        placeholder = "{{" + key + "}}"
+        prompt = prompt.replace(placeholder, str(value))
+    return prompt
+
+
 async def handle_retell_websocket(websocket: WebSocket, call_id: str):
     """
     Handle the Retell AI Custom LLM WebSocket protocol.
@@ -55,15 +96,34 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
     # Fetch the latest system prompt from database
     system_prompt = await get_latest_system_prompt()
     
-    # Conversation history for context
+    # Get dynamic variables from cache (stored during register-call)
+    cached_metadata = get_call_metadata(call_id)
+    dynamic_vars = {
+        "driver_name": cached_metadata.get("driver_name", "Driver"),
+        "load_id": cached_metadata.get("load_id", "Unknown")
+    }
+    print(f"[Retell] Loaded metadata from cache: {dynamic_vars}")
+    
+    # Inject variables into system prompt and initialize conversation history
+    final_prompt = inject_dynamic_variables(system_prompt, dynamic_vars)
     conversation_history = [
-        {"role": "system", "content": system_prompt}
+        {"role": "system", "content": final_prompt}
     ]
     
     # Response ID counter - must be tracked per interaction
     response_id = 0
     
     print(f"[Retell] WebSocket connected for call_id: {call_id}")
+    
+    # Send initial greeting immediately after connection
+    initial_greeting = f"Hi {dynamic_vars['driver_name']}, this is Dispatch calling about load {dynamic_vars['load_id']}. How are you doing today?"
+    await send_response(websocket, initial_greeting, response_id, end_of_response=True)
+    conversation_history.append({
+        "role": "assistant",
+        "content": initial_greeting
+    })
+    response_id += 1
+    print(f"[Retell] Sent initial greeting: {initial_greeting}")
     
     try:
         while True:
@@ -72,13 +132,42 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
             message = json.loads(data)
             
             interaction_type = message.get("interaction_type")
-            print(f"[Retell] Received: {interaction_type}")
+            
+            # Debug: log first few messages fully
+            if response_id < 2:
+                print(f"[Retell] Full message: {json.dumps(message, indent=2)[:500]}")
+            else:
+                print(f"[Retell] Received: {interaction_type}")
+            
+            # Try to extract dynamic variables from any message that has call data
+            call_data = message.get("call", {})
+            if call_data and dynamic_vars["driver_name"] == "Driver":
+                retell_llm_dynamic_variables = call_data.get("retell_llm_dynamic_variables", {})
+                metadata = call_data.get("metadata", {})
+                
+                # Get variables from either source
+                if retell_llm_dynamic_variables.get("driver_name") or metadata.get("driver_name"):
+                    dynamic_vars["driver_name"] = (
+                        retell_llm_dynamic_variables.get("driver_name") or 
+                        metadata.get("driver_name") or 
+                        "Driver"
+                    )
+                    dynamic_vars["load_id"] = (
+                        retell_llm_dynamic_variables.get("load_id") or 
+                        metadata.get("load_id") or 
+                        "Unknown"
+                    )
+                    
+                    # Inject variables into system prompt
+                    final_prompt = inject_dynamic_variables(system_prompt, dynamic_vars)
+                    conversation_history = [
+                        {"role": "system", "content": final_prompt}
+                    ]
+                    
+                    print(f"[Retell] Extracted vars - Driver: {dynamic_vars['driver_name']}, Load: {dynamic_vars['load_id']}")
             
             if interaction_type == "call_details":
-                # Initial config message with call details
-                # Contains call info, we can use this for context
-                print(f"[Retell] Call details received for call_id: {call_id}")
-                # No response needed for call_details - wait for first response_required
+                print(f"[Retell] Call details received")
                 
             elif interaction_type == "ping_pong":
                 # Keepalive ping - respond with pong
@@ -128,8 +217,10 @@ async def handle_retell_websocket(websocket: WebSocket, call_id: str):
                 
     except WebSocketDisconnect:
         print(f"[Retell] WebSocket disconnected for call_id: {call_id}")
+        clear_call_metadata(call_id)
     except Exception as e:
         print(f"[Retell] Error in WebSocket handler: {e}")
+        clear_call_metadata(call_id)
         raise
 
 
